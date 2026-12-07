@@ -70,6 +70,8 @@ void serviceConsole() {
     netForget();
     delay(300);
     ESP.restart();
+  } else if (line == "SCAN") {
+    netScan();
   }
 }
 

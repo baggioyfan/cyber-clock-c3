@@ -126,8 +126,22 @@ void netLoop() {
       if (gSrv) gSrv->handleClient();
       break;
 
-    case NET_CONNECTING:
-      if (WiFi.status() == WL_CONNECTED) {
+    case NET_CONNECTING: {
+      // The status code is the diagnosis: 1 = the SSID is not on the air at all
+      // (5GHz-only network, wrong name, too weak), 4 = wrong password.
+      const wl_status_t st = WiFi.status();
+      static int lastSt = -1;
+      if ((int)st != lastSt) {
+        lastSt = (int)st;
+        Serial.printf("wifi: status %d  %s\n", lastSt,
+                      lastSt == WL_NO_SSID_AVAIL   ? "SSID NOT FOUND"
+                    : lastSt == WL_CONNECT_FAILED  ? "auth failed / wrong password"
+                    : lastSt == WL_CONNECTION_LOST ? "connection lost"
+                    : lastSt == WL_CONNECTED       ? "connected"
+                    : lastSt == WL_IDLE_STATUS     ? "idle"
+                                                   : "disconnected");
+      }
+      if (st == WL_CONNECTED) {
         goOnline();
       } else if ((uint32_t)(now - gT0) > CONNECT_TIMEOUT_MS) {
         // credentials are wrong, or the network is gone: let the user fix it
@@ -136,6 +150,7 @@ void netLoop() {
         startAp();
       }
       break;
+    }
 
     case NET_ONLINE:
       if (WiFi.status() != WL_CONNECTED) {
@@ -179,4 +194,32 @@ void netForget() {
   gPref.remove("ssid");
   gPref.remove("pass");
   Serial.println("wifi: credentials wiped");
+}
+
+// Blocking (~2-4 s). Prints what the 2.4GHz radio can actually hear, which is
+// the fastest way to tell a 5GHz-only SSID from a wrong password.
+int netScan() {
+  const bool wasSta = (gState == NET_CONNECTING || gState == NET_ONLINE);
+  Serial.println("scan: looking around...");
+  WiFi.scanDelete();
+  const int n = WiFi.scanNetworks();
+  Serial.printf("scan: %d network(s)\n", n);
+  for (int i = 0; i < n; i++) {
+    Serial.printf("  %-24s rssi=%4d  ch=%2d  enc=%d\n",
+                  WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i),
+                  (int)WiFi.encryptionType(i));
+  }
+  WiFi.scanDelete();
+
+  if (wasSta) {                       // resuming: restart the association
+    String ssid = gPref.getString("ssid", "");
+    String pass = gPref.getString("pass", "");
+    WiFi.disconnect();
+    delay(200);
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    gState = NET_CONNECTING;
+    gT0    = millis();
+    Serial.printf("wifi: retrying %s\n", ssid.c_str());
+  }
+  return n;
 }

@@ -22,5 +22,6 @@ void     netGetLocalTm(struct tm* out);
 uint32_t netLastSync();
 
 void     netForget();               // wipe credentials (serial console)
+int      netScan();                 // list visible APs, then resume connecting
 
 #endif // CLOCK_NET_H
