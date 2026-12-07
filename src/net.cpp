@@ -98,6 +98,16 @@ void goOnline() {
 void netBegin() {
   gPref.begin("clock", false);
 
+  // The reason code is the only honest answer to "why can't it associate":
+  // 15 = 4-way handshake timeout (wrong password), 200 = beacon timeout (weak
+  // signal), 201 = no AP found, 202 = auth rejected, 205 = connection failed.
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      Serial.printf("wifi: disconnect reason=%d\n",
+                    (int)info.wifi_sta_disconnected.reason);
+    }
+  });
+
   String ssid = gPref.getString("ssid", "");
   String pass = gPref.getString("pass", "");
 
@@ -200,8 +210,13 @@ void netForget() {
 // the fastest way to tell a 5GHz-only SSID from a wrong password.
 int netScan() {
   const bool wasSta = (gState == NET_CONNECTING || gState == NET_ONLINE);
-  Serial.println("scan: looking around...");
+  Serial.printf("scan: heap=%u  mode=%d\n", (unsigned)ESP.getFreeHeap(), (int)WiFi.getMode());
+  // A scan issued while the station is mid-association comes back -2, so drop
+  // the association first and rebuild it afterwards.
+  WiFi.disconnect();
+  delay(400);
   WiFi.scanDelete();
+  Serial.println("scan: looking around...");
   const int n = WiFi.scanNetworks();
   Serial.printf("scan: %d network(s)\n", n);
   for (int i = 0; i < n; i++) {
