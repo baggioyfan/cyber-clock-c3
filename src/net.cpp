@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <esp_wifi.h>
+#include <esp_netif.h>
 
 // ---------------------------------------------------------------------------
 // Credentials live in NVS, never in the repo. First boot (or a wiped NVS, or
@@ -97,6 +98,20 @@ void goOnline() {
   gResyncDue = true;
   gLastReason = 0;
   gRetry = 0;
+  // Whatever DNS the DHCP server handed out, keep a public resolver as the
+  // primary: the AP this joins is a second-hop NAT and its own resolver was
+  // answering nothing (hostByName failed on the first weather fetch).
+  esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (nif) {
+    esp_netif_dns_info_t d = {};
+    d.ip.type = ESP_IPADDR_TYPE_V4;
+    d.ip.u_addr.ip4.addr = (uint32_t)IPAddress(223, 5, 5, 5);   // AliDNS
+    esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &d);
+    esp_netif_dns_info_t d2 = {};
+    d2.ip.type = ESP_IPADDR_TYPE_V4;
+    d2.ip.u_addr.ip4.addr = (uint32_t)IPAddress(119, 29, 29, 29); // DNSPod
+    esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &d2);
+  }
   Serial.printf("wifi: %s  ip %s  ch=%d  rssi=%d  bssid=%s\n",
                 WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
                 WiFi.channel(), WiFi.RSSI(), WiFi.BSSIDstr().c_str());
@@ -173,12 +188,9 @@ void netBegin() {
   // Retries are driven from netLoop: plain reconnect first, then a pinned one.
   WiFi.setAutoReconnect(false);
   WiFi.begin(ssid.c_str(), pass.c_str());
-  // The AP here is a WiFi 6 box. Its A-MPDU aggregation / QoS handling drops
-  // our ACKs (reason 34 MISSING_ACKS, then 8 ASSOC_LEAVE) a few seconds after
-  // association. Dropping HT leaves the link at 54 Mbps in 11g - ample for one
-  // weather fetch an hour, and it stops the AP from evicting us.
-  // (WiFi.setPhyMode() is a 3.x API; 2.0.17 only has the IDF call.)
-  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
+  // Tried forcing 11b/g only here to dodge the AP's A-MPDU aggregation: the AP
+  // then stops answering the probe/assoc frames at all (reason 201, SSID NOT
+  // FOUND), so HT stays on. The eviction has to be dealt with on the AP side.
   gState = NET_CONNECTING;
   gT0      = millis();
   gNextTry = gT0 + RETRY_GAP_MS;
