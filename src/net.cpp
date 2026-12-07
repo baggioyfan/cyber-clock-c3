@@ -1,0 +1,182 @@
+#include "net.h"
+#include "cfg.h"
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+
+// ---------------------------------------------------------------------------
+// Credentials live in NVS, never in the repo. First boot (or a wiped NVS, or
+// 120s of failing to associate) raises the setup AP; the page at
+// http://192.168.4.1 takes an SSID and password and reboots.
+//
+// The clock keeps running while the network is away - the C3's own timer holds
+// time well enough for a day - so nothing here is allowed to block.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+Preferences gPref;
+WebServer*  gSrv     = nullptr;
+NetState    gState   = NET_BOOT;
+uint32_t    gT0      = 0;
+uint32_t    gLastSync = 0;
+bool        gResyncDue = true;
+
+const uint32_t CONNECT_TIMEOUT_MS = 120UL * 1000UL;
+
+const char HEAD[] PROGMEM =
+  "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+  "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+  "<title>Cyber Clock</title><style>"
+  "body{background:#111;color:#e8e4dc;font:16px/1.5 -apple-system,system-ui,sans-serif;"
+  "margin:0;padding:28px 22px}"
+  "h1{font-size:20px;letter-spacing:.14em;font-weight:600;margin:0 0 4px}"
+  "p.sub{color:#8a8f99;font-size:13px;margin:0 0 26px}"
+  "label{display:block;color:#9aa0aa;font-size:13px;margin:18px 0 6px}"
+  "input{width:100%;box-sizing:border-box;background:#1b1e23;border:1px solid #2c3037;"
+  "color:#e8e4dc;border-radius:8px;padding:11px 12px;font-size:16px}"
+  "button{width:100%;margin-top:26px;background:#e8e4dc;color:#111;border:0;"
+  "border-radius:8px;padding:13px;font-size:16px;font-weight:600}"
+  "footer{margin-top:26px;color:#5f646d;font-size:12px}"
+  "</style></head><body>"
+  "<h1>CYBER CLOCK</h1>"
+  "<p class='sub'>Taishun &middot; 240&times;240 prism clock</p>";
+
+void startAp() {
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(SETUP_SSID);
+  gState = NET_AP;
+
+  if (!gSrv) {
+    gSrv = new WebServer(80);
+    gSrv->on("/", HTTP_GET, []() {
+      String h;
+      h.reserve(1400);
+      h += FPSTR(HEAD);
+      h += "<form method='post' action='/save'>"
+           "<label>WiFi 名称 (SSID)</label>"
+           "<input name='s' autocapitalize='none' autocomplete='off' placeholder='2.4GHz 网络'>"
+           "<label>密码</label>"
+           "<input name='p' type='password' autocomplete='off'>"
+           "<button type='submit'>保存并重启</button>"
+           "</form>"
+           "<footer>只支持 2.4GHz。保存后设备会重启并尝试连接。</footer>"
+           "</body></html>";
+      gSrv->send(200, "text/html; charset=utf-8", h);
+    });
+    gSrv->on("/save", HTTP_POST, []() {
+      String s = gSrv->arg("s");
+      String p = gSrv->arg("p");
+      s.trim();
+      if (s.length() == 0) {
+        gSrv->send(400, "text/html; charset=utf-8",
+                   "<p style='font-family:sans-serif'>SSID 不能为空。</p>");
+        return;
+      }
+      gPref.putString("ssid", s);
+      gPref.putString("pass", p);
+      gSrv->send(200, "text/html; charset=utf-8",
+                 "<p style='font-family:sans-serif'>已保存，正在重启…</p>");
+      delay(900);
+      ESP.restart();
+    });
+    gSrv->begin();
+  }
+  Serial.printf("setup AP: %s  http://192.168.4.1\n", SETUP_SSID);
+}
+
+void goOnline() {
+  gState = NET_ONLINE;
+  gResyncDue = true;
+  Serial.printf("wifi: %s  ip %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+void netBegin() {
+  gPref.begin("clock", false);
+
+  String ssid = gPref.getString("ssid", "");
+  String pass = gPref.getString("pass", "");
+
+  if (ssid.length() == 0) {
+    startAp();
+    return;
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("cyber-clock");
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  gState = NET_CONNECTING;
+  gT0    = millis();
+  Serial.printf("wifi: trying %s\n", ssid.c_str());
+}
+
+void netLoop() {
+  const uint32_t now = millis();
+
+  switch (gState) {
+    case NET_BOOT:
+      break;
+
+    case NET_AP:
+      if (gSrv) gSrv->handleClient();
+      break;
+
+    case NET_CONNECTING:
+      if (WiFi.status() == WL_CONNECTED) {
+        goOnline();
+      } else if ((uint32_t)(now - gT0) > CONNECT_TIMEOUT_MS) {
+        // credentials are wrong, or the network is gone: let the user fix it
+        Serial.println("wifi: giving up, raising setup AP");
+        WiFi.disconnect(true);
+        startAp();
+      }
+      break;
+
+    case NET_ONLINE:
+      if (WiFi.status() != WL_CONNECTED) {
+        gState = NET_CONNECTING;
+        gT0    = now;
+        WiFi.reconnect();
+        Serial.println("wifi: dropped");
+        break;
+      }
+      // hourly re-sync keeps the RC clock honest; configTzTime() restarts SNTP
+      if (gResyncDue || (uint32_t)(now - gLastSync) > NTP_RESYNC_MS) {
+        configTzTime(TZ_STR, NTP_1, NTP_2, NTP_3);
+        gResyncDue = false;
+        gLastSync  = now;
+      }
+      break;
+  }
+}
+
+NetState netState() { return gState; }
+String   netApSsid() { return String(SETUP_SSID); }
+
+String netIp() {
+  if (gState == NET_AP)      return WiFi.softAPIP().toString();
+  if (gState == NET_ONLINE)  return WiFi.localIP().toString();
+  return String("-");
+}
+
+bool netTimeValid() {
+  return time(nullptr) > 1700000000;      // 2023-11: anything later came from SNTP
+}
+
+void netGetLocalTm(struct tm* out) {
+  time_t t = time(nullptr);
+  localtime_r(&t, out);
+}
+
+uint32_t netLastSync() { return gLastSync; }
+
+void netForget() {
+  gPref.remove("ssid");
+  gPref.remove("pass");
+  Serial.println("wifi: credentials wiped");
+}

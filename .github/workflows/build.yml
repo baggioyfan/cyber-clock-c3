@@ -1,0 +1,55 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+
+      - name: Build
+        run: pio run -e esp32c3
+
+      - name: Report size
+        run: |
+          pio run -e esp32c3 -t size || true
+          ls -l .pio/build/esp32c3/*.bin
+
+      - name: Merge into a single flash image
+        working-directory: .pio/build/esp32c3
+        run: |
+          python -m pip install "esptool>=4,<5"
+          python -m esptool --chip esp32c3 merge_bin \
+            -o merged.bin --flash_mode dio --flash_freq 80m --flash_size 4MB \
+            0x0 bootloader.bin 0x8000 partitions.bin 0x10000 firmware.bin
+          ls -l merged.bin
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-c3-firmware
+          path: |
+            .pio/build/esp32c3/merged.bin
+            .pio/build/esp32c3/firmware.bin
+            .pio/build/esp32c3/bootloader.bin
+            .pio/build/esp32c3/partitions.bin
+          if-no-files-found: error

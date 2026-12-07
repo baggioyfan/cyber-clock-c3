@@ -1,0 +1,158 @@
+#include <Arduino.h>
+
+#include "lgfx_setup.h"
+#include "cfg.h"
+#include "face.h"
+#include "net.h"
+#include "weather.h"
+
+// ---------------------------------------------------------------------------
+// Cyber clock - ESP32-C3 SuperMini + 1.54" 240x240 ST7789 behind a 25.4mm
+// beam-splitter cube.
+//
+// Time comes from SNTP (hourly re-sync), weather from open-meteo (every 20 min,
+// plain HTTP). Nothing blocks: the face is only repainted when a field changes,
+// so the SPI bus is idle most of the time and WiFi has room to breathe.
+//
+// Serial console (115200):
+//   STATUS      one line of state
+//   WIFIRESET   wipe credentials and reboot into the setup AP
+// ---------------------------------------------------------------------------
+
+LGFX tft;
+
+namespace {
+
+enum Screen { SCR_WAIT, SCR_PAIR, SCR_CLOCK };
+Screen gScr = SCR_WAIT;
+
+int  gLastHour = -1, gLastMin = -1, gLastDay = -1;
+bool gLastColon = true;
+bool gNight = false;
+uint32_t gWxStamp = 0;
+bool gLinkInit = false, gLastOnline = false;
+
+void waitScreen() {
+  face::bootScreen("ESP32-C3", "NTP SYNC",
+                   netState() == NET_ONLINE ? netIp().c_str() : "connecting");
+}
+
+void pairScreen() {
+  face::bootScreen("PAIR WITH PHONE", SETUP_SSID, "http://192.168.4.1");
+}
+
+void forceClockRedraw() {
+  tft.fillScreen(TFT_BLACK);
+  face::drawRule();
+  gLastHour = gLastMin = gLastDay = -1;
+  gLastColon = true;
+  gLinkInit  = false;
+}
+
+void serviceConsole() {
+  if (!Serial.available()) return;
+  String line = Serial.readStringUntil('\n');
+  line.trim();
+  line.toUpperCase();
+  if (line == "STATUS") {
+    struct tm t;
+    netGetLocalTm(&t);
+    const Wx& w = wxData();
+    Serial.printf("state=%d ip=%s time=%02d:%02d:%02d wx=%d %.1fC %d\n",
+                  (int)netState(), netIp().c_str(), t.tm_hour, t.tm_min, t.tm_sec,
+                  (int)w.ok, w.t, w.code);
+  } else if (line == "WIFIRESET") {
+    netForget();
+    delay(300);
+    ESP.restart();
+  }
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  tft.init();
+  tft.setRotation(0);
+  tft.fillScreen(TFT_BLACK);
+  face::init(&tft);
+
+  netBegin();
+  wxInit();
+
+  Serial.println("cyber-clock: up");
+}
+
+void loop() {
+  netLoop();
+  wxPoll();
+  serviceConsole();
+
+  const NetState ns = netState();
+
+  // --- which screen --------------------------------------------------------
+  if (ns == NET_AP) {
+    if (gScr != SCR_PAIR) { gScr = SCR_PAIR; pairScreen(); }
+    return;
+  }
+  if (!netTimeValid()) {
+    if (gScr != SCR_WAIT) { gScr = SCR_WAIT; waitScreen(); }
+    return;
+  }
+
+  if (gScr != SCR_CLOCK) { gScr = SCR_CLOCK; forceClockRedraw(); }
+
+  struct tm t;
+  netGetLocalTm(&t);
+
+  // --- night palette -------------------------------------------------------
+  const bool night = (t.tm_hour >= NIGHT_FROM || t.tm_hour < NIGHT_TO);
+  if (night != gNight) {
+    gNight = night;
+    face::setNight(night);
+    forceClockRedraw();
+  }
+
+  // --- time ----------------------------------------------------------------
+  if (t.tm_hour != gLastHour || t.tm_min != gLastMin) {
+    face::drawTime(t.tm_hour, t.tm_min, true);
+    gLastHour  = t.tm_hour;
+    gLastMin   = t.tm_min;
+    gLastColon = true;
+  }
+
+  // --- date ----------------------------------------------------------------
+  if (t.tm_mday != gLastDay) {
+    face::drawDate(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_wday);
+    gLastDay = t.tm_mday;
+  }
+
+  // --- colon blinks on the second -----------------------------------------
+  const bool colon = (t.tm_sec & 1) == 0;
+  if (colon != gLastColon) {
+    face::drawColon(colon);
+    gLastColon = colon;
+  }
+
+  // --- weather -------------------------------------------------------------
+  const Wx& w = wxData();
+  static bool  lastOk = false;
+  static float lastT = 1e9f;
+  static int   lastCode = -999;
+  static float lastMax = 1e9f, lastMin = 1e9f;
+  if (w.ok != lastOk || w.t != lastT || w.code != lastCode ||
+      w.tmax != lastMax || w.tmin != lastMin) {
+    face::drawWeather(w.code, w.t, w.tmax, w.tmin, w.ok);
+    lastOk = w.ok; lastT = w.t; lastCode = w.code;
+    lastMax = w.tmax; lastMin = w.tmin;
+    if (w.stamp != gWxStamp) gWxStamp = w.stamp;
+  }
+
+  // --- link dot on the date line ------------------------------------------
+  const bool online = (ns == NET_ONLINE);
+  if (!gLinkInit || online != gLastOnline) {
+    face::drawLink(online);
+    gLastOnline = online;
+    gLinkInit = true;
+  }
+}

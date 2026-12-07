@@ -1,0 +1,26 @@
+#ifndef CLOCK_NET_H
+#define CLOCK_NET_H
+// WiFi (credentials in NVS, entered once through the setup AP page) and SNTP.
+#include <Arduino.h>
+#include <time.h>
+
+enum NetState : uint8_t {
+  NET_BOOT,        // nothing tried yet
+  NET_AP,          // no usable credentials: serving Clock-Setup
+  NET_CONNECTING,  // credentials loaded, associating
+  NET_ONLINE
+};
+
+void     netBegin();
+void     netLoop();                 // non-blocking; call every loop
+NetState netState();
+String   netApSsid();
+String   netIp();
+
+bool     netTimeValid();            // has SNTP ever landed
+void     netGetLocalTm(struct tm* out);
+uint32_t netLastSync();
+
+void     netForget();               // wipe credentials (serial console)
+
+#endif // CLOCK_NET_H
