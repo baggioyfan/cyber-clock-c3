@@ -185,12 +185,11 @@ void netBegin() {
   // of the 4-way handshake lands in that gap and is simply lost, which is
   // reported as reason 204 (handshake timeout) even with the right password.
   WiFi.setSleep(false);
-  // Retries are driven from netLoop: plain reconnect first, then a pinned one.
-  WiFi.setAutoReconnect(false);
+  // Retries are driven from netLoop, but gently: an aggressive
+  // disconnect+begin loop makes the AP answer with reason 8 (ASSOC_LEAVE)
+  // instead of letting us in.
+  WiFi.setAutoReconnect(true);
   WiFi.begin(ssid.c_str(), pass.c_str());
-  // Tried forcing 11b/g only here to dodge the AP's A-MPDU aggregation: the AP
-  // then stops answering the probe/assoc frames at all (reason 201, SSID NOT
-  // FOUND), so HT stays on. The eviction has to be dealt with on the AP side.
   gState = NET_CONNECTING;
   gT0      = millis();
   gNextTry = gT0 + RETRY_GAP_MS;
@@ -233,19 +232,16 @@ void netLoop() {
         startAp();
       } else if ((int32_t)(now - gNextTry) >= 0) {
         gRetry++;
-        // First a plain reconnect; from the second retry on, alternate with a
-        // pinned association (scan -> strongest matching BSSID on 2.4GHz).
-        if (gRetry >= 2 && (gRetry % 2) == 0) {
-          gNextTry = now + 18000UL;
+        if (gRetry == 2) {
+          // Second retry: pin to the strongest matching BSSID once.
+          gNextTry = now + 20000UL;
           connectPinned();
         } else {
-          gNextTry = now + RETRY_GAP_MS;
-          String s = gPref.getString("ssid", "");
-          String p = gPref.getString("pass", "");
-          WiFi.disconnect(false, false);
-          delay(60);
-          WiFi.begin(s.c_str(), p.c_str());
-          Serial.printf("wifi: retry %d (plain)\n", gRetry);
+          // Otherwise leave it to the driver - reconnect() reuses the stored
+          // profile without tearing the association down first.
+          gNextTry = now + 15000UL;
+          WiFi.reconnect();
+          Serial.printf("wifi: retry %d (driver)\n", gRetry);
         }
       }
       break;
