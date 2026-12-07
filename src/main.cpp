@@ -23,8 +23,11 @@ LGFX tft;
 
 namespace {
 
-enum Screen { SCR_WAIT, SCR_PAIR, SCR_CLOCK };
-Screen gScr = SCR_WAIT;
+// SCR_NONE matters: the first loop() has to differ from whatever screen it is
+// about to show, otherwise the condition below never fires and the panel sits
+// on the black fillScreen() from setup() until the clock is ready.
+enum Screen { SCR_NONE, SCR_WAIT, SCR_PAIR, SCR_CLOCK };
+Screen gScr = SCR_NONE;
 
 int  gLastHour = -1, gLastMin = -1, gLastDay = -1;
 bool gLastColon = true;
@@ -32,8 +35,11 @@ bool gNight = false;
 bool gLinkInit = false, gLastOnline = false;
 
 void waitScreen() {
-  face::bootScreen("ESP32-C3", "NTP SYNC",
-                   netState() == NET_ONLINE ? netIp().c_str() : "connecting");
+  // Line 3 is the diagnosis: "-" means no IP yet, a dotted quad means WiFi is
+  // up and we are only waiting for SNTP.
+  const bool online = (netState() == NET_ONLINE);
+  face::bootScreen("ESP32-C3", online ? "NTP SYNC" : "CONNECTING",
+                   online ? netIp().c_str() : "NO WIFI LINK");
 }
 
 void pairScreen() {
