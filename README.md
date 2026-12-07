@@ -75,6 +75,22 @@ esptool --chip esp32c3 --port /dev/cu.usbmodem* \
 
 或者用 flash_download_tool：芯片选 ESP32-C3，`merged.bin` 拖进去，地址 `0x0`。
 
+### ⚠️ 刷 `merged.bin` 会清掉 WiFi 凭据
+
+`merged.bin` 是从 `0x0` 起的连续镜像，覆盖区间包含 `nvs` 分区（`0x9000`，20 KB），
+**每次整片刷入都会把 NVS 里的 SSID/密码擦成 `0xFF`**，设备随即回到 `Clock-Setup` 配网模式。
+
+只想换固件、不想重新配网时，只刷应用分区：
+
+```bash
+esptool --chip esp32c3 --port /dev/cu.usbmodem* \
+        --before default-reset --after hard-reset \
+        write-flash 0x10000 firmware.bin      # app0 起始
+```
+
+`firmware.bin` 就是 CI 产物里的那个；不碰 `0x9000`，凭据保留。
+首次烧录或确实要重置时才用 `merged.bin`。
+
 ## 硬件说明
 
 - 4 MB flash，`huge_app` 分区（3 MB APP）。本固件约 900 KB（WiFi + WebServer 占大头），余量充足
