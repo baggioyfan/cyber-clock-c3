@@ -190,6 +190,27 @@ void netBegin() {
   // instead of letting us in.
   WiFi.setAutoReconnect(true);
   WiFi.begin(ssid.c_str(), pass.c_str());
+  // Arduino's begin() writes a zeroed station config, so these have to be
+  // applied afterwards and the association restarted.
+  //
+  // The AP is 802.11ax (HE20) while this chip tops out at 802.11n. The link
+  // associates and gets a DHCP lease, then hostapd logs "deauthenticated due
+  // to inactivity" every ten seconds - it never receives a frame back. Turning
+  // A-MPDU off on both directions makes the AP talk to us in single frames,
+  // and listen_interval=1 keeps us reporting in often enough that the AP's
+  // inactivity timer never expires.
+  {
+    wifi_config_t c;
+    memset(&c, 0, sizeof(c));
+    if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) {
+      c.sta.ampdu_rx_enable = 0;
+      c.sta.ampdu_tx_enable = 0;
+      c.sta.listen_interval  = 1;
+      esp_wifi_set_config(WIFI_IF_STA, &c);
+      esp_wifi_connect();
+    }
+    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+  }
   gState = NET_CONNECTING;
   gT0      = millis();
   gNextTry = gT0 + RETRY_GAP_MS;
