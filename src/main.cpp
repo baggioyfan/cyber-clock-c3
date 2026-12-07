@@ -34,12 +34,13 @@ bool gLastColon = true;
 bool gNight = false;
 bool gLinkInit = false, gLastOnline = false;
 
-// A beam-splitter does one mirror reflection, so the picture arrives left-right
-// flipped. Rotation bit 2 asks the panel to flip it back in hardware: every
-// glyph, bar and circle comes out mirrored, which is exactly what the prism
-// undoes for the eye.
+// A beam-splitter does ONE mirror reflection, so the picture reaches the eye
+// flipped horizontally - never vertically. The panel has to cancel exactly
+// that: MADCTL MX (column order reversed), which is rotation 6 in LovyanGFX
+// (table index 6 -> MX|MH, no width/height swap, no window offset).
+// rotation 4 would be index 4 -> MY|ML, i.e. a vertical flip - wrong axis.
 bool gMirror = true;
-uint8_t rotValue() { return gMirror ? 4 : 0; }
+uint8_t rotValue() { return gMirror ? 6 : 0; }
 
 void waitScreen() {
   // Line 3 is the diagnosis: "-" means no IP yet, a dotted quad means WiFi is
