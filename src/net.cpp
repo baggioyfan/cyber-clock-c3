@@ -206,6 +206,27 @@ void netForget() {
   Serial.println("wifi: credentials wiped");
 }
 
+// Which bytes actually reached NVS. Prints the length and a per-character
+// class (A=alpha D=digit S=symbol), never the secret itself: enough to spot a
+// truncated password, a mangled '&', or a trailing space from the web form.
+void netShowCred() {
+  String ssid = gPref.getString("ssid", "");
+  String pass = gPref.getString("pass", "");
+  char classes[72];
+  const int n = pass.length();
+  for (int i = 0; i < n && i < 64; i++) {
+    const char c = pass[i];
+    classes[i] = (c >= '0' && c <= '9') ? 'D'
+               : (c >= 'a' && c <= 'z') ? 'a'
+               : (c >= 'A' && c <= 'Z') ? 'A'
+               : (c == ' ')            ? '_'     // a space is the usual suspect
+               :                         'S';
+  }
+  classes[n < 64 ? n : 64] = 0;
+  Serial.printf("cred: ssid=\"%s\" (%d)  pass len=%d  %s\n",
+                ssid.c_str(), ssid.length(), n, classes);
+}
+
 // Blocking (~2-4 s). Prints what the 2.4GHz radio can actually hear, which is
 // the fastest way to tell a 5GHz-only SSID from a wrong password.
 int netScan() {

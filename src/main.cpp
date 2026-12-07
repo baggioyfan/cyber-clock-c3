@@ -72,6 +72,8 @@ void serviceConsole() {
     ESP.restart();
   } else if (line == "SCAN") {
     netScan();
+  } else if (line == "CRED") {
+    netShowCred();
   }
 }
 

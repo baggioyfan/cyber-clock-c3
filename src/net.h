@@ -23,5 +23,6 @@ uint32_t netLastSync();
 
 void     netForget();               // wipe credentials (serial console)
 int      netScan();                 // list visible APs, then resume connecting
+void     netShowCred();             // length + char classes of the stored pair
 
 #endif // CLOCK_NET_H
