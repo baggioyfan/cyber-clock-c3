@@ -34,6 +34,13 @@ bool gLastColon = true;
 bool gNight = false;
 bool gLinkInit = false, gLastOnline = false;
 
+// A beam-splitter does one mirror reflection, so the picture arrives left-right
+// flipped. Rotation bit 2 asks the panel to flip it back in hardware: every
+// glyph, bar and circle comes out mirrored, which is exactly what the prism
+// undoes for the eye.
+bool gMirror = true;
+uint8_t rotValue() { return gMirror ? 4 : 0; }
+
 void waitScreen() {
   // Line 3 is the diagnosis: "-" means no IP yet, a dotted quad means WiFi is
   // up and we are only waiting for SNTP.
@@ -74,6 +81,11 @@ void serviceConsole() {
     netScan();
   } else if (line == "CRED") {
     netShowCred();
+  } else if (line == "MIR") {
+    gMirror = !gMirror;
+    tft.setRotation(rotValue());
+    gScr = SCR_NONE;                 // force the current screen to repaint
+    Serial.printf("mirror=%d  setRotation(%d)\n", (int)gMirror, rotValue());
   }
 }
 
@@ -82,7 +94,7 @@ void serviceConsole() {
 void setup() {
   Serial.begin(115200);
   tft.init();
-  tft.setRotation(0);
+  tft.setRotation(rotValue());       // mirrored, to cancel the prism's reflection
   tft.fillScreen(TFT_BLACK);
   face::init(&tft);
 
