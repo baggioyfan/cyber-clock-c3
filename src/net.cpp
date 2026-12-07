@@ -171,6 +171,11 @@ void netBegin() {
   WiFi.setSleep(false);
   // Retries are driven from netLoop: plain reconnect first, then a pinned one.
   WiFi.setAutoReconnect(false);
+  // The AP here is a WiFi 6 box. Its A-MPDU aggregation / QoS handling drops
+  // our ACKs (reason 34 MISSING_ACKS, then 8 ASSOC_LEAVE) a few seconds after
+  // association. 11g pins the link at 54 Mbps with no HT aggregation - ample for
+  // one weather fetch an hour, and it stops the AP from evicting us.
+  WiFi.setPhyMode(WIFI_PHY_MODE_11G);
   WiFi.begin(ssid.c_str(), pass.c_str());
   gState = NET_CONNECTING;
   gT0      = millis();
