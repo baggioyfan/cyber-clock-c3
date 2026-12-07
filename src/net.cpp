@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <esp_wifi.h>
 
 // ---------------------------------------------------------------------------
 // Credentials live in NVS, never in the repo. First boot (or a wiped NVS, or
@@ -171,12 +172,13 @@ void netBegin() {
   WiFi.setSleep(false);
   // Retries are driven from netLoop: plain reconnect first, then a pinned one.
   WiFi.setAutoReconnect(false);
+  WiFi.begin(ssid.c_str(), pass.c_str());
   // The AP here is a WiFi 6 box. Its A-MPDU aggregation / QoS handling drops
   // our ACKs (reason 34 MISSING_ACKS, then 8 ASSOC_LEAVE) a few seconds after
-  // association. 11g pins the link at 54 Mbps with no HT aggregation - ample for
-  // one weather fetch an hour, and it stops the AP from evicting us.
-  WiFi.setPhyMode(WIFI_PHY_MODE_11G);
-  WiFi.begin(ssid.c_str(), pass.c_str());
+  // association. Dropping HT leaves the link at 54 Mbps in 11g - ample for one
+  // weather fetch an hour, and it stops the AP from evicting us.
+  // (WiFi.setPhyMode() is a 3.x API; 2.0.17 only has the IDF call.)
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
   gState = NET_CONNECTING;
   gT0      = millis();
   gNextTry = gT0 + RETRY_GAP_MS;
