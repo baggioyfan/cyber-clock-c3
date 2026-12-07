@@ -23,3 +23,5 @@ void drawWeather(int code, float t, float tmax, float tmin, bool ok);
 void drawLink(bool online);
 
 }  // namespace face
+
+#endif // CLOCK_FACE_H

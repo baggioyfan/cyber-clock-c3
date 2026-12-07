@@ -1,6 +1,9 @@
 #include "face.h"
 #include "cfg.h"
 
+#include <math.h>
+#include <stdio.h>
+
 // ---------------------------------------------------------------------------
 // The face is plotted, not typeset. Digits are seven bars, the weather icon is
 // built out of circles and bars, and only the two small text lines use a font.
@@ -271,7 +274,7 @@ void drawWeather(int code, float t, float tmax, float tmin, bool ok) {
 
   if (ok) {
     char buf[24];
-    snprintf(buf, sizeof(buf), "%d / %d", (int)floorf(tmax + 0.5f), (int)floorf(tmin + 0.5f));
+    snprintf(buf, sizeof(buf), "%d / %d", (int)lroundf(tmax), (int)lroundf(tmin));
     textMid(120, TINY_Y + 6, buf, &fonts::Font2, C(124, 130, 140));
   }
   tft->endWrite();

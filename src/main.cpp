@@ -29,7 +29,6 @@ Screen gScr = SCR_WAIT;
 int  gLastHour = -1, gLastMin = -1, gLastDay = -1;
 bool gLastColon = true;
 bool gNight = false;
-uint32_t gWxStamp = 0;
 bool gLinkInit = false, gLastOnline = false;
 
 void waitScreen() {
@@ -145,7 +144,6 @@ void loop() {
     face::drawWeather(w.code, w.t, w.tmax, w.tmin, w.ok);
     lastOk = w.ok; lastT = w.t; lastCode = w.code;
     lastMax = w.tmax; lastMin = w.tmin;
-    if (w.stamp != gWxStamp) gWxStamp = w.stamp;
   }
 
   // --- link dot on the date line ------------------------------------------
