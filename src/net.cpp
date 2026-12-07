@@ -23,7 +23,12 @@ uint32_t    gT0      = 0;
 uint32_t    gLastSync = 0;
 bool        gResyncDue = true;
 
+volatile int gLastReason = 0;      // last 802.11 disconnect code, 0 = clean
+uint32_t     gNextTry    = 0;      // when the next retry is due
+int          gRetry      = 0;      // retry counter inside one association phase
+
 const uint32_t CONNECT_TIMEOUT_MS = 120UL * 1000UL;
+const uint32_t RETRY_GAP_MS       = 9000UL;
 
 const char HEAD[] PROGMEM =
   "<!DOCTYPE html><html><head><meta charset='utf-8'>"
@@ -89,7 +94,48 @@ void startAp() {
 void goOnline() {
   gState = NET_ONLINE;
   gResyncDue = true;
-  Serial.printf("wifi: %s  ip %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  gLastReason = 0;
+  gRetry = 0;
+  Serial.printf("wifi: %s  ip %s  ch=%d  rssi=%d  bssid=%s\n",
+                WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
+                WiFi.channel(), WiFi.RSSI(), WiFi.BSSIDstr().c_str());
+}
+
+// The plain start handed the association to the driver, which on a router that
+// runs its 2.4GHz radio inside a multi-link device can land on a link address
+// this chip cannot finish the handshake with (reason 204). If the first try
+// fails we scan, pick the strongest BSSID that carries our SSID on channels
+// 1-14, and pin the association to that exact address and channel.
+void connectPinned()
+{
+  String ssid = gPref.getString("ssid", "");
+  String pass = gPref.getString("pass", "");
+
+  WiFi.disconnect(false, false);
+  delay(60);
+  WiFi.scanDelete();
+  const int n = WiFi.scanNetworks(false, false, false, 300);
+  int best = -1, bestRssi = -128;
+  for (int i = 0; i < n; i++) {
+    if (WiFi.SSID(i) != ssid) continue;
+    const int c = WiFi.channel(i);
+    if (c < 1 || c > 14) continue;                 // 2.4GHz links only
+    if (WiFi.RSSI(i) > bestRssi) { best = i; bestRssi = WiFi.RSSI(i); }
+  }
+  if (best < 0) {
+    Serial.println("wifi: ssid not visible on 2.4GHz, plain retry");
+    WiFi.scanDelete();
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    return;
+  }
+  const int ch = WiFi.channel(best);
+  uint8_t bssid[6];
+  memcpy(bssid, WiFi.BSSID(best), 6);
+  Serial.printf("wifi: pinning ch=%d rssi=%d bssid=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                ch, bestRssi, bssid[0], bssid[1], bssid[2],
+                bssid[3], bssid[4], bssid[5]);
+  WiFi.begin(ssid.c_str(), pass.c_str(), ch, bssid, true);
+  WiFi.scanDelete();
 }
 
 }  // namespace
@@ -103,8 +149,8 @@ void netBegin() {
   // signal), 201 = no AP found, 202 = auth rejected, 205 = connection failed.
   WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
     if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-      Serial.printf("wifi: disconnect reason=%d\n",
-                    (int)info.wifi_sta_disconnected.reason);
+      gLastReason = (int)info.wifi_sta_disconnected.reason;
+      Serial.printf("wifi: disconnect reason=%d\n", gLastReason);
     }
   });
 
@@ -118,10 +164,18 @@ void netBegin() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("cyber-clock");
-  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+  // Modem sleep parks the radio between beacons; on some APs the EAPOL frame
+  // of the 4-way handshake lands in that gap and is simply lost, which is
+  // reported as reason 204 (handshake timeout) even with the right password.
+  WiFi.setSleep(false);
+  // Retries are driven from netLoop: plain reconnect first, then a pinned one.
+  WiFi.setAutoReconnect(false);
   WiFi.begin(ssid.c_str(), pass.c_str());
   gState = NET_CONNECTING;
-  gT0    = millis();
+  gT0      = millis();
+  gNextTry = gT0 + RETRY_GAP_MS;
+  gRetry   = 0;
   Serial.printf("wifi: trying %s\n", ssid.c_str());
 }
 
@@ -158,6 +212,22 @@ void netLoop() {
         Serial.println("wifi: giving up, raising setup AP");
         WiFi.disconnect(true);
         startAp();
+      } else if ((int32_t)(now - gNextTry) >= 0) {
+        gRetry++;
+        // First a plain reconnect; from the second retry on, alternate with a
+        // pinned association (scan -> strongest matching BSSID on 2.4GHz).
+        if (gRetry >= 2 && (gRetry % 2) == 0) {
+          gNextTry = now + 18000UL;
+          connectPinned();
+        } else {
+          gNextTry = now + RETRY_GAP_MS;
+          String s = gPref.getString("ssid", "");
+          String p = gPref.getString("pass", "");
+          WiFi.disconnect(false, false);
+          delay(60);
+          WiFi.begin(s.c_str(), p.c_str());
+          Serial.printf("wifi: retry %d (plain)\n", gRetry);
+        }
       }
       break;
     }
@@ -253,9 +323,15 @@ int netScan() {
     WiFi.disconnect();
     delay(200);
     WiFi.begin(ssid.c_str(), pass.c_str());
-    gState = NET_CONNECTING;
-    gT0    = millis();
+    gState   = NET_CONNECTING;
+    gT0      = millis();
+    gNextTry = gT0 + RETRY_GAP_MS;
+    gRetry   = 0;
     Serial.printf("wifi: retrying %s\n", ssid.c_str());
   }
   return n;
 }
+
+int netLastReason() { return gLastReason; }
+
+String netTargetSsid() { return gPref.getString("ssid", ""); }

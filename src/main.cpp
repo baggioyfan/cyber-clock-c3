@@ -43,11 +43,16 @@ bool gMirror = true;
 uint8_t rotValue() { return gMirror ? 6 : 0; }
 
 void waitScreen() {
-  // Line 3 is the diagnosis: "-" means no IP yet, a dotted quad means WiFi is
-  // up and we are only waiting for SNTP.
+  // Line 2 is the diagnosis. "ERR 204" is the 4-way handshake timeout, 15/2 is
+  // the same story told by another code, 201 means the SSID never showed up on
+  // the air. Reading it off the panel beats opening a serial console.
   const bool online = (netState() == NET_ONLINE);
-  face::bootScreen("ESP32-C3", online ? "NTP SYNC" : "CONNECTING",
-                   online ? netIp().c_str() : "NO WIFI LINK");
+  char line2[16];
+  if (online)                         snprintf(line2, sizeof line2, "NTP SYNC");
+  else if (netLastReason() != 0)      snprintf(line2, sizeof line2, "ERR %d", netLastReason());
+  else                                snprintf(line2, sizeof line2, "CONNECTING");
+  face::bootScreen("ESP32-C3", line2,
+                   online ? netIp().c_str() : netTargetSsid().c_str());
 }
 
 void pairScreen() {
@@ -118,7 +123,13 @@ void loop() {
     return;
   }
   if (!netTimeValid()) {
-    if (gScr != SCR_WAIT) { gScr = SCR_WAIT; waitScreen(); }
+    static int shownReason = -999;
+    const int r = netLastReason();
+    if (gScr != SCR_WAIT || r != shownReason) {
+      gScr = SCR_WAIT;
+      shownReason = r;
+      waitScreen();
+    }
     return;
   }
 
