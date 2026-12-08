@@ -70,6 +70,113 @@ void colonDots(bool on, uint16_t cOn) {
   tft->fillCircle(COLON_CX, COLON_Y2, COLON_R, c);
 }
 
+// --- split-flap cards ------------------------------------------------------
+// Each digit sits on a plate split at the waist, like a real flap clock: two
+// flaps per digit, one hinge at CARD_MID. When a digit changes the old top
+// flap falls away and the new bottom flap unfolds. Both are drawn squashed
+// towards the hinge, which is what a flap turning about it looks like head-on
+// - no 3D maths, just a vertical scale, and at 70px tall the eye buys it.
+const int CARD_W   = DIG_W + 2;                   // 34: a hair wider than the glyph
+const int CARD_H   = DIG_H + 6;                   // 70: 3px of air top and bottom
+const int CARD_T   = TIME_Y - 3;                  // 53
+const int CARD_MID = TIME_Y + DIG_H / 2;          // 88, the hinge
+const int HALF_P   = CARD_H / 2;                  // 35, half a plate
+const int HALF_D   = DIG_H / 2;                   // 32, half a glyph
+
+inline int   cardX(int i)  { return digitX(i) - 1; }
+inline uint16_t cardBg()   { return C(20, 21, 25); }
+inline uint16_t cardInk()  { return C(238, 233, 224); }
+
+// One half of a glyph, squeezed into ty..ty+th. The plate under it has already
+// been filled, so this only puts down bars.
+void digitHalf(int x, uint8_t mask, uint16_t c, bool upper, int ty, int th) {
+  const int t    = DIG_T;
+  const int r    = t / 2;
+  const int vseg = HALF_D - t / 2;                // 29, a bar cut at the waist
+  const float s  = (float)th / (float)HALF_D;
+  const float base = upper ? (float)TIME_Y : (float)(TIME_Y + HALF_D);
+
+  // Everything is placed in glyph coordinates, then scaled away from the hinge.
+  const int y0 = ty;
+  auto Y = [&](int yy) { return y0 + (int)lroundf(((float)yy - base) * s); };
+  auto H = [&](int hh) { int v = (int)lroundf((float)hh * s); return v < 1 ? 1 : v; };
+
+  if (upper) {
+    if (mask & 0x01) bar(x + r, Y(TIME_Y),           DIG_W - t, H(t),    r, c);  // a
+    if (mask & 0x20) bar(x,     Y(TIME_Y + r),       t,         H(vseg), r, c);  // f
+    if (mask & 0x02) bar(x + DIG_W - t, Y(TIME_Y + r), t,       H(vseg), r, c);  // b
+    if (mask & 0x40) bar(x + r, Y(TIME_Y + vseg),    DIG_W - t, H(r),    r, c);  // g, top lip
+  } else {
+    if (mask & 0x40) bar(x + r, Y(TIME_Y + HALF_D),  DIG_W - t, H(t - r), r, c); // g, bottom lip
+    if (mask & 0x10) bar(x,     Y(TIME_Y + HALF_D),  t,         H(vseg), r, c);  // e
+    if (mask & 0x04) bar(x + DIG_W - t, Y(TIME_Y + HALF_D), t,  H(vseg), r, c);  // c
+    if (mask & 0x08) bar(x + r, Y(TIME_Y + DIG_H - t), DIG_W - t, H(t),  r, c);  // d
+  }
+}
+
+void drawPlate(int i, uint8_t mask) {
+  const int cx = cardX(i);
+  tft->fillRect(cx, CARD_T, CARD_W, CARD_H, cardBg());
+  digit(digitX(i), TIME_Y, DIG_W, DIG_H, DIG_T, mask, cardInk());
+  tft->fillRect(cx, CARD_MID, CARD_W, 1, TFT_BLACK);          // the seam
+}
+
+// One frame of the flip. p runs 0..1 over the whole turn: the top flap falls
+// during the first half, the bottom flap unfolds during the second.
+void drawFlipFrame(int i, uint8_t oldMask, uint8_t newMask, float p) {
+  const int cx = cardX(i);
+  const int dx = digitX(i);
+  const uint16_t ink = cardInk();
+
+  // The new top is already behind the falling flap; the bottom still shows the
+  // old one until the new flap lands on it.
+  tft->fillRect(cx, CARD_T, CARD_W, HALF_P, cardBg());
+  digitHalf(dx, newMask, ink, true, TIME_Y, HALF_D);
+  tft->fillRect(cx, CARD_MID, CARD_W, HALF_P, cardBg());
+  digitHalf(dx, oldMask, ink, false, CARD_MID, HALF_D);
+
+  if (p < 0.5f) {
+    float q = p * 2.0f;
+    q = 1.0f - (1.0f - q) * (1.0f - q);         // falls fast, then checks up
+    const int hc = (int)lroundf((float)HALF_P * (1.0f - q));
+    if (hc > 0) {
+      const int ty = CARD_MID - hc;             // hinge stays at the waist
+      const int dh = (int)lroundf((float)hc * (float)HALF_D / (float)HALF_P);
+      tft->fillRect(cx, ty, CARD_W, hc, cardBg());
+      digitHalf(dx, oldMask, ink, true, ty + (hc - dh), dh);
+    }
+  } else {
+    float q = (p - 0.5f) * 2.0f;
+    q = q * q;                                  // starts slow, then drops
+    const int hd = (int)lroundf((float)HALF_P * q);
+    if (hd > 0) {
+      const int dh = (int)lroundf((float)hd * (float)HALF_D / (float)HALF_P);
+      tft->fillRect(cx, CARD_MID, CARD_W, hd, cardBg());
+      digitHalf(dx, newMask, ink, false, CARD_MID, dh);
+    }
+  }
+  tft->fillRect(cx, CARD_MID, CARD_W, 1, TFT_BLACK);
+}
+
+// --- flip state ------------------------------------------------------------
+struct Slot {
+  uint8_t  from, to;
+  uint32_t t0;                     // 0 = settled
+};
+Slot     gSlot[4];
+uint8_t  gShown[4]  = {0xFF, 0xFF, 0xFF, 0xFF};
+uint32_t gFrameAt   = 0;
+
+const uint32_t FLIP_MS  = 320;     // one full turn
+const uint32_t FRAME_MS = 26;      // ~38 fps; the SPI bus is the ceiling
+
+void masksFor(int hh, int mm, uint8_t m[4]) {
+  m[0] = SEG[hh / 10];
+  m[1] = SEG[hh % 10];
+  m[2] = SEG[mm / 10];
+  m[3] = SEG[mm % 10];
+}
+
 // --- weather icons ---------------------------------------------------------
 void sun(int cx, int cy, uint16_t body, uint16_t ray) {
   tft->fillCircle(cx, cy, 8, body);
@@ -231,14 +338,54 @@ void drawRule() {
 
 // ---------------------------------------------------------------------------
 void drawTime(int hh, int mm, bool colonOn) {
-  const uint16_t c = C(238, 233, 224);
-  const int d[4] = {hh / 10, hh % 10, mm / 10, mm % 10};
+  uint8_t m[4];
+  masksFor(hh, mm, m);
   tft->startWrite();
-  tft->fillRect(TX - 4, TIME_Y - 3, (D2 + PITCH + DIG_W) - TX + 8, TIME_H + 6, TFT_BLACK);
-  for (int i = 0; i < 4; i++)
-    digit(digitX(i), TIME_Y, DIG_W, DIG_H, DIG_T, SEG[d[i]], c);
+  for (int i = 0; i < 4; i++) {
+    gSlot[i].t0 = 0;
+    gShown[i]   = m[i];
+    drawPlate(i, m[i]);
+  }
   colonDots(colonOn, C(150, 154, 162));
   tft->endWrite();
+}
+
+void flipTo(int hh, int mm) {
+  uint8_t m[4];
+  masksFor(hh, mm, m);
+  const uint32_t now = millis();
+  for (int i = 0; i < 4; i++) {
+    if (gShown[i] == m[i]) continue;        // that digit did not change
+    gSlot[i].from = gShown[i];
+    gSlot[i].to   = m[i];
+    gSlot[i].t0   = now ? now : 1;          // 0 means "settled", so never store it
+    gShown[i]     = m[i];
+  }
+  gFrameAt = now;
+}
+
+bool flipPoll() {
+  const uint32_t now = millis();
+  bool busy = false;
+  for (int i = 0; i < 4; i++)
+    if (gSlot[i].t0) { busy = true; break; }
+  if (!busy) return false;
+  if ((uint32_t)(now - gFrameAt) < FRAME_MS) return true;
+
+  gFrameAt = now;
+  tft->startWrite();
+  for (int i = 0; i < 4; i++) {
+    if (!gSlot[i].t0) continue;
+    const uint32_t dt = now - gSlot[i].t0;
+    if (dt >= FLIP_MS) {
+      drawPlate(i, gSlot[i].to);
+      gSlot[i].t0 = 0;
+    } else {
+      drawFlipFrame(i, gSlot[i].from, gSlot[i].to, (float)dt / (float)FLIP_MS);
+    }
+  }
+  tft->endWrite();
+  return true;
 }
 
 void drawColon(bool on) {

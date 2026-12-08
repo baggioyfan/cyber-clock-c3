@@ -148,7 +148,10 @@ void loop() {
 
   // --- time ----------------------------------------------------------------
   if (t.tm_hour != gLastHour || t.tm_min != gLastMin) {
-    face::drawTime(t.tm_hour, t.tm_min, true);
+    // The first frame after a full repaint has nothing to flip away from, so it
+    // is painted outright; every later change rolls the plates over.
+    if (gLastHour < 0) face::drawTime(t.tm_hour, t.tm_min, true);
+    else               face::flipTo(t.tm_hour, t.tm_min);
     gLastHour  = t.tm_hour;
     gLastMin   = t.tm_min;
     gLastColon = true;
@@ -187,4 +190,9 @@ void loop() {
     gLastOnline = online;
     gLinkInit = true;
   }
+
+  // --- split-flap animation ------------------------------------------------
+  // Runs a frame every ~26ms while a plate is turning. Cheap when idle: it
+  // returns after one comparison per digit.
+  face::flipPoll();
 }

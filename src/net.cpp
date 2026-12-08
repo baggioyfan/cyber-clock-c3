@@ -195,16 +195,15 @@ void netBegin() {
   //
   // The AP is 802.11ax (HE20) while this chip tops out at 802.11n. The link
   // associates and gets a DHCP lease, then hostapd logs "deauthenticated due
-  // to inactivity" every ten seconds - it never receives a frame back. Turning
-  // A-MPDU off on both directions makes the AP talk to us in single frames,
-  // and listen_interval=1 keeps us reporting in often enough that the AP's
-  // inactivity timer never expires.
+  // to inactivity" every ten seconds - it never receives a frame back.
+  // IDF has no station-side A-MPDU switch (the ampdu_* fields live on the AP
+  // config, not on wifi_sta_config_t), so the one lever left here is
+  // listen_interval: at 1 the station wakes for every beacon instead of every
+  // third one, which keeps that inactivity timer from expiring.
   {
     wifi_config_t c;
     memset(&c, 0, sizeof(c));
     if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) {
-      c.sta.ampdu_rx_enable = 0;
-      c.sta.ampdu_tx_enable = 0;
       c.sta.listen_interval  = 1;
       esp_wifi_set_config(WIFI_IF_STA, &c);
       esp_wifi_connect();
