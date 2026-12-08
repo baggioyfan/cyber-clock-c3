@@ -28,7 +28,7 @@ TINY_Y = 200
 SEG = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F]
 
 # split-flap plates (face.cpp)
-CARD_W, CARD_H = DIG_W + 4, DIG_H + 6     # 36, 70
+CARD_W, CARD_H = DIG_W + DIG_GAP, DIG_H + 6   # 38, 70
 CARD_T = TIME_Y - 3                       # 53
 CARD_MID = TIME_Y + DIG_H // 2            # 88
 HALF_P, HALF_D = CARD_H // 2, DIG_H // 2  # 35, 32
@@ -88,17 +88,21 @@ def digit_half(d, x, mask, c, upper, ty, th):
         if mask & 0x08: bar(d, x + r, Y(TIME_Y + DIG_H - t), DIG_W - t, H(t), r, c)
 
 
+def dim(c, f):
+    return tuple(int(v * f) for v in c)
+
+
 def plate(d, x, mask, C):
+    """No plate: the glyph sits straight on black, as on the panel."""
     cx = x - 2
-    d.rectangle([cx, CARD_T, cx + CARD_W - 1, CARD_T + CARD_H - 1], fill=C["card"])
+    d.rectangle([cx, CARD_T, cx + CARD_W - 1, CARD_T + CARD_H - 1], fill=(0, 0, 0))
     digit(d, x, TIME_Y, DIG_W, DIG_H, DIG_T, mask, C["num"])
-    d.rectangle([cx, CARD_MID, cx + CARD_W - 1, CARD_MID], fill=(0, 0, 0))
 
 
 def flip_frame(d, x, old, new, p, C):
     """Mid-turn: the old top flap is falling, the new bottom has yet to unfold."""
     cx = x - 2
-    d.rectangle([cx, CARD_T, cx + CARD_W - 1, CARD_T + CARD_H - 1], fill=C["card"])
+    d.rectangle([cx, CARD_T, cx + CARD_W - 1, CARD_T + CARD_H - 1], fill=(0, 0, 0))
     digit_half(d, x, new, C["num"], True, TIME_Y, HALF_D)
     digit_half(d, x, old, C["num"], False, CARD_MID, HALF_D)
 
@@ -109,17 +113,15 @@ def flip_frame(d, x, old, new, p, C):
         if hc > 0:
             ty = CARD_MID - hc
             dh = int(hc * HALF_D / HALF_P + 0.5)
-            d.rectangle([cx, ty, cx + CARD_W - 1, ty + hc - 1], fill=C["card"])
-            digit_half(d, x, old, C["num"], True, ty + (hc - dh), dh)
+            d.rectangle([cx, ty, cx + CARD_W - 1, ty + hc - 1], fill=(0, 0, 0))
+            digit_half(d, x, old, dim(C["num"], 1 - 0.45 * q), True, ty + (hc - dh), dh)
     else:
         q = ((p - 0.5) * 2) ** 2
         hd = int(HALF_P * q + 0.5)
         if hd > 0:
             dh = int(hd * HALF_D / HALF_P + 0.5)
-            d.rectangle([cx, CARD_MID, cx + CARD_W - 1, CARD_MID + hd - 1], fill=C["card"])
-            digit_half(d, x, new, C["num"], False, CARD_MID, dh)
-    d.rectangle([cx, CARD_MID, cx + CARD_W - 1, CARD_MID], fill=(0, 0, 0))
-
+            d.rectangle([cx, CARD_MID, cx + CARD_W - 1, CARD_MID + hd - 1], fill=(0, 0, 0))
+            digit_half(d, x, new, dim(C["num"], 0.55 + 0.45 * q), False, CARD_MID, dh)
 
 def cloud(d, cx, cy, c):
     d.ellipse([cx - 16, cy - 5, cx, cy + 11], fill=c)

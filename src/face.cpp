@@ -76,7 +76,8 @@ void colonDots(bool on, uint16_t cOn) {
 // flap falls away and the new bottom flap unfolds. Both are drawn squashed
 // towards the hinge, which is what a flap turning about it looks like head-on
 // - no 3D maths, just a vertical scale, and at 70px tall the eye buys it.
-const int CARD_W   = DIG_W + 4;                   // 36: 2px of plate either side
+const int CARD_W   = DIG_W + DIG_GAP;             // 38: the whole pitch, so the
+                                                  // black it clears leaves no seam
 const int CARD_H   = DIG_H + 6;                   // 70: 3px of air top and bottom
 const int CARD_T   = TIME_Y - 3;                  // 53
 const int CARD_MID = TIME_Y + DIG_H / 2;          // 88, the hinge
@@ -84,8 +85,13 @@ const int HALF_P   = CARD_H / 2;                  // 35, half a plate
 const int HALF_D   = DIG_H / 2;                   // 32, half a glyph
 
 inline int   cardX(int i)  { return digitX(i) - 2; }
-inline uint16_t cardBg()   { return C(30, 32, 38); }
 inline uint16_t cardInk()  { return C(238, 233, 224); }
+
+// Flaps dim as they turn away from the light, which is what sells the motion
+// once the plates themselves are gone and everything sits on plain black.
+inline uint16_t inkDim(float f) {
+  return C((int)(238.0f * f), (int)(233.0f * f), (int)(224.0f * f));
+}
 
 // One half of a glyph, squeezed into ty..ty+th. The plate under it has already
 // been filled, so this only puts down bars.
@@ -116,24 +122,23 @@ void digitHalf(int x, uint8_t mask, uint16_t c, bool upper, int ty, int th) {
 
 void drawPlate(int i, uint8_t mask) {
   const int cx = cardX(i);
-  tft->fillRect(cx, CARD_T, CARD_W, CARD_H, cardBg());
+  tft->fillRect(cx, CARD_T, CARD_W, CARD_H, TFT_BLACK);
   digit(digitX(i), TIME_Y, DIG_W, DIG_H, DIG_T, mask, cardInk());
-  tft->fillRect(cx, CARD_MID, CARD_W, 1, TFT_BLACK);          // the seam
 }
 
 // One frame of the flip. p runs 0..1 over the whole turn: the top flap falls
-// during the first half, the bottom flap unfolds during the second.
+// during the first half, the bottom flap unfolds during the second. There is
+// no plate: the flaps are drawn straight onto black, so only the glyph moves.
 void drawFlipFrame(int i, uint8_t oldMask, uint8_t newMask, float p) {
   const int cx = cardX(i);
   const int dx = digitX(i);
-  const uint16_t ink = cardInk();
 
   // The new top is already behind the falling flap; the bottom still shows the
   // old one until the new flap lands on it.
-  tft->fillRect(cx, CARD_T, CARD_W, HALF_P, cardBg());
-  digitHalf(dx, newMask, ink, true, TIME_Y, HALF_D);
-  tft->fillRect(cx, CARD_MID, CARD_W, HALF_P, cardBg());
-  digitHalf(dx, oldMask, ink, false, CARD_MID, HALF_D);
+  tft->fillRect(cx, CARD_T, CARD_W, HALF_P, TFT_BLACK);
+  digitHalf(dx, newMask, cardInk(), true, TIME_Y, HALF_D);
+  tft->fillRect(cx, CARD_MID, CARD_W, HALF_P, TFT_BLACK);
+  digitHalf(dx, oldMask, cardInk(), false, CARD_MID, HALF_D);
 
   if (p < 0.5f) {
     float q = p * 2.0f;
@@ -142,8 +147,8 @@ void drawFlipFrame(int i, uint8_t oldMask, uint8_t newMask, float p) {
     if (hc > 0) {
       const int ty = CARD_MID - hc;             // hinge stays at the waist
       const int dh = (int)lroundf((float)hc * (float)HALF_D / (float)HALF_P);
-      tft->fillRect(cx, ty, CARD_W, hc, cardBg());
-      digitHalf(dx, oldMask, ink, true, ty + (hc - dh), dh);
+      tft->fillRect(cx, ty, CARD_W, hc, TFT_BLACK);
+      digitHalf(dx, oldMask, inkDim(1.0f - 0.45f * q), true, ty + (hc - dh), dh);
     }
   } else {
     float q = (p - 0.5f) * 2.0f;
@@ -151,11 +156,10 @@ void drawFlipFrame(int i, uint8_t oldMask, uint8_t newMask, float p) {
     const int hd = (int)lroundf((float)HALF_P * q);
     if (hd > 0) {
       const int dh = (int)lroundf((float)hd * (float)HALF_D / (float)HALF_P);
-      tft->fillRect(cx, CARD_MID, CARD_W, hd, cardBg());
-      digitHalf(dx, newMask, ink, false, CARD_MID, dh);
+      tft->fillRect(cx, CARD_MID, CARD_W, hd, TFT_BLACK);
+      digitHalf(dx, newMask, inkDim(0.55f + 0.45f * q), false, CARD_MID, dh);
     }
   }
-  tft->fillRect(cx, CARD_MID, CARD_W, 1, TFT_BLACK);
 }
 
 // --- flip state ------------------------------------------------------------
