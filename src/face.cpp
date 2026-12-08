@@ -76,15 +76,15 @@ void colonDots(bool on, uint16_t cOn) {
 // flap falls away and the new bottom flap unfolds. Both are drawn squashed
 // towards the hinge, which is what a flap turning about it looks like head-on
 // - no 3D maths, just a vertical scale, and at 70px tall the eye buys it.
-const int CARD_W   = DIG_W + 2;                   // 34: a hair wider than the glyph
+const int CARD_W   = DIG_W + 4;                   // 36: 2px of plate either side
 const int CARD_H   = DIG_H + 6;                   // 70: 3px of air top and bottom
 const int CARD_T   = TIME_Y - 3;                  // 53
 const int CARD_MID = TIME_Y + DIG_H / 2;          // 88, the hinge
 const int HALF_P   = CARD_H / 2;                  // 35, half a plate
 const int HALF_D   = DIG_H / 2;                   // 32, half a glyph
 
-inline int   cardX(int i)  { return digitX(i) - 1; }
-inline uint16_t cardBg()   { return C(20, 21, 25); }
+inline int   cardX(int i)  { return digitX(i) - 2; }
+inline uint16_t cardBg()   { return C(30, 32, 38); }
 inline uint16_t cardInk()  { return C(238, 233, 224); }
 
 // One half of a glyph, squeezed into ty..ty+th. The plate under it has already
